@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="th" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Spot DCA Tracker — BTC / BNB / PAXG</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body { background-color: #0b1120; color: #e2e8f0; font-family: system-ui, -apple-system, sans-serif; }
+    .card { background-color: #131c31; border: 1px solid #1e293b; border-radius: 0.75rem; }
+  </style>
+</head>
+<body class="p-4 md:p-8 max-w-6xl mx-auto">
+
+  <!-- Header -->
+  <header class="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
+    <div>
+      <h1 class="text-2xl font-bold text-sky-400">Spot DCA Portfolio Tracker</h1>
+      <p class="text-sm text-slate-400">ติดตามต้นทุนเฉลี่ย BTC • BNB • PAXG (หน่วยเงินบาท THB)</p>
+    </div>
+    <div class="flex gap-2">
+      <button onclick="fetchLivePrices()" class="px-3 py-2 bg-sky-600 hover:bg-sky-500 text-white text-sm rounded-lg transition">
+        อัปเดตราคา
+      </button>
+      <button onclick="exportData()" class="px-3 py-2 bg-slate-700 hover:bg-slate-600 text-sm rounded-lg transition">
+        Export JSON
+      </button>
+      <label class="px-3 py-2 bg-slate-700 hover:bg-slate-600 text-sm rounded-lg cursor-pointer transition">
+        Import JSON
+        <input type="file" id="importFile" accept=".json" class="hidden" onchange="importData(event)">
+      </label>
+    </div>
+  </header>
+
+  <!-- Summary Cards -->
+  <section id="assetCards" class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8"></section>
+
+  <!-- Input Form & Allocation Chart -->
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+    <!-- Add DCA Form -->
+    <div class="card p-6 lg:col-span-2">
+      <h2 class="text-lg font-semibold text-sky-300 mb-4">บันทึกคำสั่งซื้อ Spot DCA</h2>
+      <form id="dcaForm" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">สินทรัพย์</label>
+          <select id="asset" class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-white">
+            <option value="BTC">Bitcoin (BTC)</option>
+            <option value="BNB">BNB (BNB)</option>
+            <option value="PAXG">PAX Gold (PAXG)</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">วันที่ซื้อ</label>
+          <input type="date" id="date" required class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-white">
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">จำนวนเงินลงทุน (THB)</label>
+          <input type="number" id="thbSpent" step="any" placeholder="เช่น 5000" required class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-white">
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">จำนวนเหรียญที่ได้ (หลังหักค่าธรรมเนียม)</label>
+          <input type="number" id="coinAmount" step="any" placeholder="เช่น 0.00152" required class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-white">
+        </div>
+        <div class="md:col-span-2">
+          <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-medium py-2.5 rounded-lg transition">
+            + เพิ่มรายการ DCA
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Allocation Chart -->
+    <div class="card p-6 flex flex-col items-center justify-center">
+      <h2 class="text-sm font-semibold text-slate-300 mb-3">สัดส่วนพอร์ตปัจจุบัน (มูลค่า THB)</h2>
+      <div class="w-48 h-48">
+        <canvas id="allocationChart"></canvas>
+      </div>
+      <div id="totalPortfolio" class="mt-4 text-center"></div>
+    </div>
+  </div>
+
+  <!-- Transaction History -->
+  <section class="card p-6 overflow-x-auto">
+    <h2 class="text-lg font-semibold text-sky-300 mb-4">ประวัติการซื้อสะสม</h2>
+    <table class="w-full text-left border-collapse text-sm">
+      <thead>
+        <tr class="border-b border-slate-700 text-slate-400">
+          <th class="py-2 px-3">วันที่</th>
+          <th class="py-2 px-3">เหรียญ</th>
+          <th class="py-2 px-3 text-right">เงินลงทุน (THB)</th>
+          <th class="py-2 px-3 text-right">จำนวนเหรียญ</th>
+          <th class="py-2 px-3 text-right">ราคาซื้อ/เหรียญ (THB)</th>
+          <th class="py-2 px-3 text-center">จัดการ</th>
+        </tr>
+      </thead>
+      <tbody id="txTableBody" class="divide-y divide-slate-800"></tbody>
+    </table>
+  </section>
+
+  <script>
+    const ASSETS = ['BTC', 'BNB', 'PAXG'];
+    const COINGECKO_IDS = { BTC: 'bitcoin', BNB: 'binancecoin', PAXG: 'pax-gold' };
+    let transactions = JSON.parse(localStorage.getItem('dca_txs')) || [];
+    let livePrices = { BTC: 0, BNB: 0, PAXG: 0 };
+    let chartInstance = null;
+
+    document.getElementById('date').valueAsDate = new Date();
+
+    async function fetchLivePrices() {
+      try {
+        const ids = Object.values(COINGECKO_IDS).join(',');
+        const res = await fetch(`https://api.coingecko.com/api/v3/simple/price?ids=${ids}&vs_currencies=thb`);
+        const data = await res.json();
+        livePrices.BTC = data.bitcoin?.thb || 0;
+        livePrices.BNB = data.binancecoin?.thb || 0;
+        livePrices.PAXG = data['pax-gold']?.thb || 0;
+        renderAll();
+      } catch (err) {
+        console.error('Price fetch failed:', err);
+        alert('ดึงราคาไม่สำเร็จชั่วคราว (อาจติด Rate Limit ของ API)');
+      }
+    }
+
+    document.getElementById('dcaForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const tx = {
+        id: Date.now(),
+        asset: document.getElementById('asset').value,
+        date: document.getElementById('date').value,
+        thbSpent: parseFloat(document.getElementById('thbSpent').value),
+        coinAmount: parseFloat(document.getElementById('coinAmount').value)
+      };
+      transactions.unshift(tx);
+      saveAndRender();
+      e.target.reset();
+      document.getElementById('date').valueAsDate = new Date();
+    });
+
+    function deleteTx(id) {
+      transactions = transactions.filter(t => t.id !== id);
+      saveAndRender();
+    }
+
+    function saveAndRender() {
+      localStorage.setItem('dca_txs', JSON.stringify(transactions));
+      renderAll();
+    }
+
+    function renderAll() {
+      const stats = {
+        BTC: { spent: 0, coins: 0 },
+        BNB: { spent: 0, coins: 0 },
+        PAXG: { spent: 0, coins: 0 }
+      };
+
+      transactions.forEach(t => {
+        if (stats[t.asset]) {
+          stats[t.asset].spent += t.thbSpent;
+          stats[t.asset].coins += t.coinAmount;
+        }
+      });
+
+      // Render Cards
+      const cardsContainer = document.getElementById('assetCards');
+      cardsContainer.innerHTML = '';
+      let totalSpentAll = 0;
+      let totalValueAll = 0;
+      const chartValues = [];
+
+      ASSETS.forEach(sym => {
+        const s = stats[sym];
+        const avgCost = s.coins > 0 ? s.spent / s.coins : 0;
+        const currentPrice = livePrices[sym];
+        const currentValue = s.coins * currentPrice;
+        const pnl = currentValue - s.spent;
+        const pnlPct = s.spent > 0 ? (pnl / s.spent) * 100 : 0;
+
+        totalSpentAll += s.spent;
+        totalValueAll += currentValue;
+        chartValues.push(currentValue);
+
+        const pnlColor = pnl >= 0 ? 'text-emerald-400' : 'text-rose-400';
+
+        cardsContainer.innerHTML += `
+          <div class="card p-5">
+            <div class="flex justify-between items-center mb-2">
+              <span class="font-bold text-lg text-white">${sym}</span>
+              <span class="text-xs px-2 py-1 rounded bg-slate-800 text-sky-300">
+                ราคาตลาด: ฿${currentPrice.toLocaleString('th-TH', { maximumFractionDigits: 2 })}
+              </span>
+            </div>
+            <div class="space-y-1 text-sm">
+              <div class="flex justify-between">
+                <span class="text-slate-400">ต้นทุนเฉลี่ย (Avg):</span>
+                <span class="font-semibold text-amber-300">฿${avgCost.toLocaleString('th-TH', { maximumFractionDigits: 2 })}</span>
+              </div>
+              <div class="flex justify-between">
+                <span class="text-slate-400">จำนวนสะสม:</span>
+                <span>${s.coins.toFixed(6)} ${sym}</span>
+              </div>
+              <div class="flex justify-between">
+                <span class="text-slate-400">เงินต้นรวม:</span>
+                <span>฿${s.spent.toLocaleString('th-TH', { maximumFractionDigits: 2 })}</span>
+              </div>
+              <div class="flex justify-between pt-2 border-t border-slate-800">
+                <span class="text-slate-400">กำไร/ขาดทุน:</span>
+                <span class="font-semibold ${pnlColor}">
+                  ${pnl >= 0 ? '+' : ''}฿${pnl.toLocaleString('th-TH', { maximumFractionDigits: 2 })} (${pnlPct.toFixed(2)}%)
+                </span>
+              </div>
+            </div>
+          </div>
+        `;
+      });
+
+      // Render Total Summary
+      const totalPnl = totalValueAll - totalSpentAll;
+      const totalPnlPct = totalSpentAll > 0 ? (totalPnl / totalSpentAll) * 100 : 0;
+      document.getElementById('totalPortfolio').innerHTML = `
+        <p class="text-xs text-slate-400">มูลค่าพอร์ตรวมปัจจุบัน</p>
+        <p class="text-xl font-bold text-white">฿${totalValueAll.toLocaleString('th-TH', { maximumFractionDigits: 2 })}</p>
+        <p class="text-xs ${totalPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}">
+          ทุนรวม ฿${totalSpentAll.toLocaleString()} (${totalPnl >= 0 ? '+' : ''}${totalPnlPct.toFixed(2)}%)
+        </p>
+      `;
+
+      // Render Chart
+      const ctx = document.getElementById('allocationChart').getContext('2d');
+      if (chartInstance) chartInstance.destroy();
+      chartInstance = new Chart(ctx, {
+        type: 'doughnut',
+        data: {
+          labels: ASSETS,
+          datasets: [{
+            data: chartValues,
+            backgroundColor: ['#f59e0b', '#eab308', '#38bdf8'],
+            borderWidth: 0
+          }]
+        },
+        options: {
+          plugins: { legend: { labels: { color: '#cbd5e1' } } }
+        }
+      });
+
+      // Render Table
+      const tbody = document.getElementById('txTableBody');
+      tbody.innerHTML = transactions.map(t => `
+        <tr class="hover:bg-slate-800/40">
+          <td class="py-2.5 px-3">${t.date}</td>
+          <td class="py-2.5 px-3 font-semibold text-sky-300">${t.asset}</td>
+          <td class="py-2.5 px-3 text-right">฿${t.thbSpent.toLocaleString('th-TH', { maximumFractionDigits: 2 })}</td>
+          <td class="py-2.5 px-3 text-right">${t.coinAmount.toFixed(6)}</td>
+          <td class="py-2.5 px-3 text-right text-slate-300">฿${(t.thbSpent / t.coinAmount).toLocaleString('th-TH', { maximumFractionDigits: 2 })}</td>
+          <td class="py-2.5 px-3 text-center">
+            <button onclick="deleteTx(${t.id})" class="text-rose-400 hover:text-rose-300 text-xs">ลบ</button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    function exportData() {
+      const blob = new Blob([JSON.stringify(transactions, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `spot-dca-backup-${new Date().toISOString().slice(0,10)}.json`;
+      a.click();
+    }
+
+    function importData(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const imported = JSON.parse(e.target.result);
+          if (Array.isArray(imported)) {
+            transactions = imported;
+            saveAndRender();
+            alert('นำเข้าข้อมูลสำเร็จ');
+          }
+        } catch {
+          alert('ไฟล์ JSON ไม่ถูกต้อง');
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    // Init
+    fetchLivePrices();
+  </script>
+</body>
+</html>
