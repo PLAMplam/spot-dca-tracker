@@ -17,9 +17,9 @@
   <header class="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
     <div>
       <h1 class="text-2xl font-bold text-sky-400">Spot DCA Portfolio Tracker</h1>
-      <p class="text-sm text-slate-400">ติดตามต้นทุนเฉลี่ย BTC • BNB • PAXG (หน่วยเงินบาท THB)</p>
+      <p class="text-sm text-slate-400">ติดตามต้นทุนเฉลี่ย & คำนวณ Rebalance สำหรับ BTC • BNB • PAXG (THB)</p>
     </div>
-    <div class="flex gap-2">
+    <div class="flex flex-wrap gap-2">
       <button onclick="fetchLivePrices()" class="px-3 py-2 bg-sky-600 hover:bg-sky-500 text-white text-sm rounded-lg transition">
         อัปเดตราคา
       </button>
@@ -35,6 +35,57 @@
 
   <!-- Summary Cards -->
   <section id="assetCards" class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8"></section>
+
+  <!-- Rebalance Calculator Section -->
+  <section class="card p-6 mb-8">
+    <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-4 gap-2">
+      <div>
+        <h2 class="text-lg font-semibold text-amber-300">คำนวณแผนซื้อรอบถัดไป (Smart Rebalance)</h2>
+        <p class="text-xs text-slate-400">กำหนดสัดส่วนเป้าหมาย (%) และงบ DCA รอบนี้ ระบบจะคำนวณยอดซื้อเพื่อปรับสมดุลพอร์ตให้อัตโนมัติ</p>
+      </div>
+      <span id="weightWarning" class="text-xs font-semibold"></span>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">งบลงทุนรอบนี้ (THB)</label>
+        <input type="number" id="nextBudget" value="10000" min="0" step="any" onchange="saveSettingsAndRender()" oninput="saveSettingsAndRender()"
+          class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-white font-semibold">
+      </div>
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">เป้าหมาย BTC (%)</label>
+        <input type="number" id="targetBTC" value="60" min="0" max="100" step="any" onchange="saveSettingsAndRender()" oninput="saveSettingsAndRender()"
+          class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-white">
+      </div>
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">เป้าหมาย BNB (%)</label>
+        <input type="number" id="targetBNB" value="20" min="0" max="100" step="any" onchange="saveSettingsAndRender()" oninput="saveSettingsAndRender()"
+          class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-white">
+      </div>
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">เป้าหมาย PAXG (%)</label>
+        <input type="number" id="targetPAXG" value="20" min="0" max="100" step="any" onchange="saveSettingsAndRender()" oninput="saveSettingsAndRender()"
+          class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-white">
+      </div>
+    </div>
+
+    <!-- Rebalance Result Table -->
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse text-sm">
+        <thead>
+          <tr class="border-b border-slate-700 text-slate-400">
+            <th class="py-2 px-3">เหรียญ</th>
+            <th class="py-2 px-3 text-right">สัดส่วนปัจจุบัน</th>
+            <th class="py-2 px-3 text-right">เป้าหมาย</th>
+            <th class="py-2 px-3 text-right">ส่วนต่าง (Gap)</th>
+            <th class="py-2 px-3 text-right text-emerald-400">ยอดที่ควรซื้อรอบนี้ (THB)</th>
+            <th class="py-2 px-3 text-right text-slate-300">ประมาณการเหรียญที่ได้</th>
+          </tr>
+        </thead>
+        <tbody id="rebalanceBody" class="divide-y divide-slate-800"></tbody>
+      </table>
+    </div>
+  </section>
 
   <!-- Input Form & Allocation Chart -->
   <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
@@ -102,10 +153,19 @@
     const ASSETS = ['BTC', 'BNB', 'PAXG'];
     const COINGECKO_IDS = { BTC: 'bitcoin', BNB: 'binancecoin', PAXG: 'pax-gold' };
     let transactions = JSON.parse(localStorage.getItem('dca_txs')) || [];
+    let settings = JSON.parse(localStorage.getItem('dca_settings')) || {
+      budget: 10000,
+      targets: { BTC: 60, BNB: 20, PAXG: 20 }
+    };
     let livePrices = { BTC: 0, BNB: 0, PAXG: 0 };
     let chartInstance = null;
 
+    // Load saved settings into inputs
     document.getElementById('date').valueAsDate = new Date();
+    document.getElementById('nextBudget').value = settings.budget;
+    document.getElementById('targetBTC').value = settings.targets.BTC;
+    document.getElementById('targetBNB').value = settings.targets.BNB;
+    document.getElementById('targetPAXG').value = settings.targets.PAXG;
 
     async function fetchLivePrices() {
       try {
@@ -137,6 +197,15 @@
       document.getElementById('date').valueAsDate = new Date();
     });
 
+    function saveSettingsAndRender() {
+      settings.budget = parseFloat(document.getElementById('nextBudget').value) || 0;
+      settings.targets.BTC = parseFloat(document.getElementById('targetBTC').value) || 0;
+      settings.targets.BNB = parseFloat(document.getElementById('targetBNB').value) || 0;
+      settings.targets.PAXG = parseFloat(document.getElementById('targetPAXG').value) || 0;
+      localStorage.setItem('dca_settings', JSON.stringify(settings));
+      renderAll();
+    }
+
     function deleteTx(id) {
       transactions = transactions.filter(t => t.id !== id);
       saveAndRender();
@@ -149,9 +218,9 @@
 
     function renderAll() {
       const stats = {
-        BTC: { spent: 0, coins: 0 },
-        BNB: { spent: 0, coins: 0 },
-        PAXG: { spent: 0, coins: 0 }
+        BTC: { spent: 0, coins: 0, value: 0 },
+        BNB: { spent: 0, coins: 0, value: 0 },
+        PAXG: { spent: 0, coins: 0, value: 0 }
       };
 
       transactions.forEach(t => {
@@ -172,13 +241,13 @@
         const s = stats[sym];
         const avgCost = s.coins > 0 ? s.spent / s.coins : 0;
         const currentPrice = livePrices[sym];
-        const currentValue = s.coins * currentPrice;
-        const pnl = currentValue - s.spent;
+        s.value = s.coins * currentPrice;
+        const pnl = s.value - s.spent;
         const pnlPct = s.spent > 0 ? (pnl / s.spent) * 100 : 0;
 
         totalSpentAll += s.spent;
-        totalValueAll += currentValue;
-        chartValues.push(currentValue);
+        totalValueAll += s.value;
+        chartValues.push(s.value);
 
         const pnlColor = pnl >= 0 ? 'text-emerald-400' : 'text-rose-400';
 
@@ -213,6 +282,9 @@
           </div>
         `;
       });
+
+      // Render Rebalance Section
+      renderRebalance(stats, totalValueAll);
 
       // Render Total Summary
       const totalPnl = totalValueAll - totalSpentAll;
@@ -259,8 +331,63 @@
       `).join('');
     }
 
+    function renderRebalance(stats, totalValueAll) {
+      const totalTargetPct = settings.targets.BTC + settings.targets.BNB + settings.targets.PAXG;
+      const warningEl = document.getElementById('weightWarning');
+      if (Math.abs(totalTargetPct - 100) > 0.01) {
+        warningEl.textContent = `⚠️ ผลรวมสัดส่วนเป้าหมายตอนนี้คือ ${totalTargetPct}% (ควรเท่ากับ 100%)`;
+        warningEl.className = 'text-xs font-semibold text-rose-400';
+      } else {
+        warningEl.textContent = '✓ สัดส่วนเป้าหมายรวม 100% สมบูรณ์';
+        warningEl.className = 'text-xs font-semibold text-emerald-400';
+      }
+
+      // Buy-only Rebalance Math
+      const futureTotalValue = totalValueAll + settings.budget;
+      let totalPositiveDeficit = 0;
+      const deficits = {};
+
+      ASSETS.forEach(sym => {
+        const targetWeight = (settings.targets[sym] || 0) / 100;
+        const idealFutureValue = futureTotalValue * targetWeight;
+        const deficit = Math.max(0, idealFutureValue - stats[sym].value);
+        deficits[sym] = deficit;
+        totalPositiveDeficit += deficit;
+      });
+
+      const tbody = document.getElementById('rebalanceBody');
+      tbody.innerHTML = ASSETS.map(sym => {
+        const currentPct = totalValueAll > 0 ? (stats[sym].value / totalValueAll) * 100 : 0;
+        const targetPct = settings.targets[sym] || 0;
+        const gapPct = currentPct - targetPct;
+        
+        // Allocate budget proportionally to assets that are underweight
+        let recommendedBuy = 0;
+        if (totalPositiveDeficit > 0) {
+          recommendedBuy = (deficits[sym] / totalPositiveDeficit) * settings.budget;
+        } else if (totalTargetPct > 0) {
+          recommendedBuy = (targetPct / totalTargetPct) * settings.budget;
+        }
+
+        const estCoins = livePrices[sym] > 0 ? recommendedBuy / livePrices[sym] : 0;
+        const gapColor = gapPct < -0.5 ? 'text-amber-300' : (gapPct > 0.5 ? 'text-sky-400' : 'text-slate-400');
+
+        return `
+          <tr class="hover:bg-slate-800/40">
+            <td class="py-2.5 px-3 font-bold text-white">${sym}</td>
+            <td class="py-2.5 px-3 text-right">${currentPct.toFixed(1)}%</td>
+            <td class="py-2.5 px-3 text-right">${targetPct.toFixed(1)}%</td>
+            <td class="py-2.5 px-3 text-right ${gapColor}">${gapPct >= 0 ? '+' : ''}${gapPct.toFixed(1)}%</td>
+            <td class="py-2.5 px-3 text-right font-bold text-emerald-400">฿${recommendedBuy.toLocaleString('th-TH', { maximumFractionDigits: 2 })}</td>
+            <td class="py-2.5 px-3 text-right text-slate-300">${estCoins.toFixed(6)} ${sym}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
     function exportData() {
-      const blob = new Blob([JSON.stringify(transactions, null, 2)], { type: 'application/json' });
+      const payload = { transactions, settings };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -277,9 +404,19 @@
           const imported = JSON.parse(e.target.result);
           if (Array.isArray(imported)) {
             transactions = imported;
-            saveAndRender();
-            alert('นำเข้าข้อมูลสำเร็จ');
+          } else if (imported.transactions) {
+            transactions = imported.transactions;
+            if (imported.settings) {
+              settings = imported.settings;
+              document.getElementById('nextBudget').value = settings.budget;
+              document.getElementById('targetBTC').value = settings.targets.BTC;
+              document.getElementById('targetBNB').value = settings.targets.BNB;
+              document.getElementById('targetPAXG').value = settings.targets.PAXG;
+              localStorage.setItem('dca_settings', JSON.stringify(settings));
+            }
           }
+          saveAndRender();
+          alert('นำเข้าข้อมูลสำเร็จ');
         } catch {
           alert('ไฟล์ JSON ไม่ถูกต้อง');
         }
