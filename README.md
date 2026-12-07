@@ -1,3 +1,4 @@
+[https://plamplam.github.io/spot-dca-tracker/](https://plamplam.github.io/spot-dca-tracker/)
 # 📊 Spot DCA Portfolio Tracker (BTC • BNB • PAXG)
 
 A lightweight, client-side web dashboard designed to track Dollar-Cost Averaging (DCA) average entry prices, holdings, and real-time unrealized PnL in **THB** for **Bitcoin (BTC)**, **BNB**, and **PAX Gold (PAXG)**.
