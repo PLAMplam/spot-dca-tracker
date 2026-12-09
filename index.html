@@ -17,11 +17,18 @@
   <header class="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
     <div>
       <h1 class="text-2xl font-bold text-sky-400">Spot DCA Portfolio Tracker</h1>
-      <p class="text-sm text-slate-400">ติดตามต้นทุนเฉลี่ย & คำนวณ Rebalance สำหรับ BTC • BNB • PAXG (THB)</p>
+      <p class="text-sm text-slate-400">ติดตามต้นทุนเฉลี่ย • Smart Rebalance • นำเข้า CSV สำหรับ BTC • BNB • PAXG</p>
     </div>
     <div class="flex flex-wrap gap-2">
       <button onclick="fetchLivePrices()" class="px-3 py-2 bg-sky-600 hover:bg-sky-500 text-white text-sm rounded-lg transition">
         อัปเดตราคา
+      </button>
+      <label class="px-3 py-2 bg-amber-600 hover:bg-amber-500 text-white text-sm rounded-lg cursor-pointer transition">
+        Import CSV
+        <input type="file" id="importCsvFile" accept=".csv" class="hidden" onchange="importCSV(event)">
+      </label>
+      <button onclick="downloadCsvTemplate()" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-300 text-sm rounded-lg transition" title="ดาวน์โหลดไฟล์ตัวอย่าง CSV">
+        CSV Template
       </button>
       <button onclick="exportData()" class="px-3 py-2 bg-slate-700 hover:bg-slate-600 text-sm rounded-lg transition">
         Export JSON
@@ -91,7 +98,7 @@
   <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
     <!-- Add DCA Form -->
     <div class="card p-6 lg:col-span-2">
-      <h2 class="text-lg font-semibold text-sky-300 mb-4">บันทึกคำสั่งซื้อ Spot DCA</h2>
+      <h2 class="text-lg font-semibold text-sky-300 mb-4">บันทึกคำสั่งซื้อ Spot DCA (รายรายการ)</h2>
       <form id="dcaForm" class="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
           <label class="block text-xs text-slate-400 mb-1">สินทรัพย์</label>
@@ -133,7 +140,10 @@
 
   <!-- Transaction History -->
   <section class="card p-6 overflow-x-auto">
-    <h2 class="text-lg font-semibold text-sky-300 mb-4">ประวัติการซื้อสะสม</h2>
+    <div class="flex justify-between items-center mb-4">
+      <h2 class="text-lg font-semibold text-sky-300">ประวัติการซื้อสะสม (<span id="txCount">0</span> รายการ)</h2>
+      <button onclick="clearAllTx()" class="text-xs text-rose-400 hover:text-rose-300">ล้างข้อมูลทั้งหมด</button>
+    </div>
     <table class="w-full text-left border-collapse text-sm">
       <thead>
         <tr class="border-b border-slate-700 text-slate-400">
@@ -160,7 +170,6 @@
     let livePrices = { BTC: 0, BNB: 0, PAXG: 0 };
     let chartInstance = null;
 
-    // Load saved settings into inputs
     document.getElementById('date').valueAsDate = new Date();
     document.getElementById('nextBudget').value = settings.budget;
     document.getElementById('targetBTC').value = settings.targets.BTC;
@@ -211,7 +220,16 @@
       saveAndRender();
     }
 
+    function clearAllTx() {
+      if (confirm('ยืนยันการลบประวัติการซื้อทั้งหมด? (ควร Export JSON สำรองไว้ก่อน)')) {
+        transactions = [];
+        saveAndRender();
+      }
+    }
+
     function saveAndRender() {
+      // Sort newest date first
+      transactions.sort((a, b) => new Date(b.date) - new Date(a.date));
       localStorage.setItem('dca_txs', JSON.stringify(transactions));
       renderAll();
     }
@@ -230,7 +248,6 @@
         }
       });
 
-      // Render Cards
       const cardsContainer = document.getElementById('assetCards');
       cardsContainer.innerHTML = '';
       let totalSpentAll = 0;
@@ -283,10 +300,8 @@
         `;
       });
 
-      // Render Rebalance Section
       renderRebalance(stats, totalValueAll);
 
-      // Render Total Summary
       const totalPnl = totalValueAll - totalSpentAll;
       const totalPnlPct = totalSpentAll > 0 ? (totalPnl / totalSpentAll) * 100 : 0;
       document.getElementById('totalPortfolio').innerHTML = `
@@ -297,7 +312,6 @@
         </p>
       `;
 
-      // Render Chart
       const ctx = document.getElementById('allocationChart').getContext('2d');
       if (chartInstance) chartInstance.destroy();
       chartInstance = new Chart(ctx, {
@@ -315,7 +329,7 @@
         }
       });
 
-      // Render Table
+      document.getElementById('txCount').textContent = transactions.length;
       const tbody = document.getElementById('txTableBody');
       tbody.innerHTML = transactions.map(t => `
         <tr class="hover:bg-slate-800/40">
@@ -342,7 +356,6 @@
         warningEl.className = 'text-xs font-semibold text-emerald-400';
       }
 
-      // Buy-only Rebalance Math
       const futureTotalValue = totalValueAll + settings.budget;
       let totalPositiveDeficit = 0;
       const deficits = {};
@@ -361,7 +374,6 @@
         const targetPct = settings.targets[sym] || 0;
         const gapPct = currentPct - targetPct;
         
-        // Allocate budget proportionally to assets that are underweight
         let recommendedBuy = 0;
         if (totalPositiveDeficit > 0) {
           recommendedBuy = (deficits[sym] / totalPositiveDeficit) * settings.budget;
@@ -383,6 +395,137 @@
           </tr>
         `;
       }).join('');
+    }
+
+    // --- Smart CSV Importer & Template ---
+    function downloadCsvTemplate() {
+      const csvContent = "Date,Pair,Side,Executed,Amount,Fee\n2026-12-01,BTCTHB,BUY,0.001500,5000.00,12.50\n2026-12-01,BNBTHB,BUY,0.080000,2000.00,5.00\n2026-12-01,PAXGTHB,BUY,0.021000,2000.00,5.00\n";
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'spot-dca-template.csv';
+      a.click();
+    }
+
+    function parseCsvLine(line) {
+      // Handle quoted CSV values cleanly
+      const result = [];
+      let current = '';
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          inQuotes = !inQuotes;
+        } else if (ch === ',' && !inQuotes) {
+          result.push(current.trim());
+          current = '';
+        } else {
+          current += ch;
+        }
+      }
+      result.push(current.trim());
+      return result;
+    }
+
+    function cleanNumber(str) {
+      if (!str) return 0;
+      // Strip currency symbols or asset tickers attached to numbers (e.g., "0.0015BTC" or "5,000 THB")
+      const cleaned = str.replace(/[^0-9.-]/g, '');
+      return parseFloat(cleaned) || 0;
+    }
+
+    function detectAsset(pairStr) {
+      if (!pairStr) return null;
+      const upper = pairStr.toUpperCase();
+      for (const sym of ASSETS) {
+        if (upper.startsWith(sym) || upper.includes(sym + '/') || upper.includes(sym + '_')) {
+          return sym;
+        }
+      }
+      return null;
+    }
+
+    function importCSV(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const lines = e.target.result.split(/\r?\n/).filter(l => l.trim() !== '');
+        if (lines.length < 2) {
+          alert('ไฟล์ CSV ไม่มีข้อมูลรายการ');
+          return;
+        }
+
+        const headers = parseCsvLine(lines[0]).map(h => h.toLowerCase());
+        const idxDate = headers.findIndex(h => h.includes('date') || h.includes('time') || h.includes('วันที่'));
+        const idxPair = headers.findIndex(h => h.includes('pair') || h.includes('market') || h.includes('symbol') || h.includes('asset') || h.includes('เหรียญ'));
+        const idxSide = headers.findIndex(h => h.includes('side') || h.includes('type') || h.includes('ฝั่ง'));
+        const idxCoin = headers.findIndex(h => h.includes('executed') || h.includes('filled') || h.includes('qty') || h.includes('quantity') || h.includes('coin'));
+        const idxThb = headers.findIndex(h => h.includes('amount') || h.includes('total') || h.includes('thb') || h.includes('spent'));
+
+        if (idxPair === -1 || idxCoin === -1 || idxThb === -1) {
+          alert('รูปแบบคอลัมน์ CSV ไม่ตรงกัน กรุณากดปุ่ม "CSV Template" เพื่อดูตัวอย่างหัวตาราง (Date, Pair, Side, Executed, Amount)');
+          return;
+        }
+
+        let addedCount = 0;
+        let skippedCount = 0;
+
+        for (let i = 1; i < lines.length; i++) {
+          const cols = parseCsvLine(lines[i]);
+          if (cols.length <= Math.max(idxPair, idxCoin, idxThb)) continue;
+
+          // Filter only BUY orders if Side column exists
+          if (idxSide !== -1 && cols[idxSide] && !cols[idxSide].toUpperCase().includes('BUY')) {
+            continue;
+          }
+
+          const asset = detectAsset(cols[idxPair]);
+          if (!asset) continue;
+
+          const coinAmount = cleanNumber(cols[idxCoin]);
+          const thbSpent = cleanNumber(cols[idxThb]);
+          if (coinAmount <= 0 || thbSpent <= 0) continue;
+
+          let dateStr = new Date().toISOString().slice(0, 10);
+          if (idxDate !== -1 && cols[idxDate]) {
+            const parsedDate = new Date(cols[idxDate]);
+            if (!isNaN(parsedDate)) {
+              dateStr = parsedDate.toISOString().slice(0, 10);
+            } else {
+              dateStr = cols[idxDate].slice(0, 10);
+            }
+          }
+
+          // Prevent duplicate import (same date, asset, thbSpent, coinAmount)
+          const isDuplicate = transactions.some(t =>
+            t.date === dateStr &&
+            t.asset === asset &&
+            Math.abs(t.thbSpent - thbSpent) < 0.01 &&
+            Math.abs(t.coinAmount - coinAmount) < 0.0000001
+          );
+
+          if (isDuplicate) {
+            skippedCount++;
+            continue;
+          }
+
+          transactions.push({
+            id: Date.now() + i,
+            asset,
+            date: dateStr,
+            thbSpent,
+            coinAmount
+          });
+          addedCount++;
+        }
+
+        saveAndRender();
+        event.target.value = '';
+        alert(`นำเข้า CSV เสร็จสิ้น: เพิ่มใหม่ ${addedCount} รายการ (ข้ามรายการซ้ำ ${skippedCount} รายการ)`);
+      };
+      reader.readAsText(file);
     }
 
     function exportData() {
